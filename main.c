@@ -5,6 +5,7 @@
 
 #define MAX_LINE 255
 #define MAX_VALUE 2147483647L
+#define MAX_EVENTS 1000
 #define SPACE " \t\r\v\f"
 
 typedef struct
@@ -28,12 +29,15 @@ enum
 static int read_line(FILE *file, char *line);
 static int read_number(const char **text, int *number);
 static const char *parse_event(const char *line, Event *event);
+static int add_event(Event *buffer, int *count, const Event *event);
 static int print_event(const Event *event);
 
 int main(int argc, char *argv[])
 {
     FILE *file;
     char line[MAX_LINE + 2];
+    Event buffer[MAX_EVENTS];
+    int count = 0;
     unsigned long line_number = 0;
     int status;
 
@@ -77,9 +81,10 @@ int main(int argc, char *argv[])
         {
             fprintf(stderr, "Строка %lu: %s.\n", line_number, error);
         }
-        else if (print_event(&event) == EOF)
+        else if (!add_event(buffer, &count, &event))
         {
-            fputs("Ошибка вывода.\n", stderr);
+            fprintf(stderr, "Строка %lu: буфер заполнен. Незаписанных событий: %d.\n",
+                    line_number, count);
             fclose(file);
             return EXIT_FAILURE;
         }
@@ -89,6 +94,15 @@ int main(int argc, char *argv[])
     {
         fputs("Ошибка чтения файла.\n", stderr);
         return EXIT_FAILURE;
+    }
+
+    for (int i = 0; i < count; i++)
+    {
+        if (print_event(&buffer[i]) == EOF)
+        {
+            fputs("Ошибка вывода.\n", stderr);
+            return EXIT_FAILURE;
+        }
     }
 
     if (fflush(stdout) == EOF)
@@ -208,6 +222,18 @@ static const char *parse_event(const char *line, Event *event)
     }
 
     return NULL;
+}
+
+static int add_event(Event *buffer, int *count, const Event *event)
+{
+    if (*count >= MAX_EVENTS)
+    {
+        return 0;
+    }
+
+    buffer[*count] = *event;
+    (*count)++;
+    return 1;
 }
 
 static int print_event(const Event *event)
