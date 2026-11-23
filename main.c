@@ -6,6 +6,7 @@
 #define MAX_LINE 255
 #define MAX_VALUE 2147483647L
 #define MAX_EVENTS 1000
+#define DAY_MINUTES 1440
 #define SPACE " \t\r\v\f"
 
 typedef struct
@@ -30,6 +31,7 @@ static int read_line(FILE *file, char *line);
 static int read_number(const char **text, int *number);
 static const char *parse_event(const char *line, Event *event);
 static int add_event(Event *buffer, int *count, const Event *event);
+static int minutes_between(const Event *first, const Event *next);
 static int print_event(const Event *event);
 
 int main(int argc, char *argv[])
@@ -38,6 +40,7 @@ int main(int argc, char *argv[])
     char line[MAX_LINE + 2];
     Event buffer[MAX_EVENTS];
     int count = 0;
+    long minutes = 0;
     unsigned long line_number = 0;
     int status;
 
@@ -88,6 +91,10 @@ int main(int argc, char *argv[])
             fclose(file);
             return EXIT_FAILURE;
         }
+        else if (count > 1)
+        {
+            minutes += minutes_between(&buffer[count - 2], &buffer[count - 1]);
+        }
     }
 
     if (fclose(file) == EOF || status == READ_ERROR)
@@ -105,7 +112,7 @@ int main(int argc, char *argv[])
         }
     }
 
-    if (fflush(stdout) == EOF)
+    if (printf("Прошло минут: %ld\n", minutes) < 0 || fflush(stdout) == EOF)
     {
         fputs("Ошибка вывода.\n", stderr);
         return EXIT_FAILURE;
@@ -234,6 +241,19 @@ static int add_event(Event *buffer, int *count, const Event *event)
     buffer[*count] = *event;
     (*count)++;
     return 1;
+}
+
+static int minutes_between(const Event *first, const Event *next)
+{
+    int start = first->h * 60 + first->m;
+    int end = next->h * 60 + next->m;
+
+    if (end < start)
+    {
+        end += DAY_MINUTES;
+    }
+
+    return end - start;
 }
 
 static int print_event(const Event *event)
