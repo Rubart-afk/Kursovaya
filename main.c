@@ -7,6 +7,8 @@
 #define MAX_VALUE 2147483647L
 #define MAX_EVENTS 1000
 #define DAY_MINUTES 1440
+#define ARCHIVE_MINUTES 60
+#define ARCHIVE_COUNT 30
 #define SPACE " \t\r\v\f"
 
 typedef struct
@@ -32,6 +34,7 @@ static int read_number(const char **text, int *number);
 static const char *parse_event(const char *line, Event *event);
 static int add_event(Event *buffer, int *count, const Event *event);
 static int minutes_between(const Event *first, const Event *next);
+static int should_archive(int count, long minutes);
 static int print_event(const Event *event);
 
 int main(int argc, char *argv[])
@@ -42,6 +45,7 @@ int main(int argc, char *argv[])
     int count = 0;
     long minutes = 0;
     unsigned long line_number = 0;
+    unsigned long archive_line = 0;
     int status;
 
     if (argc != 2)
@@ -83,17 +87,22 @@ int main(int argc, char *argv[])
         if (error != NULL)
         {
             fprintf(stderr, "Строка %lu: %s.\n", line_number, error);
+            continue;
         }
-        else if (!add_event(buffer, &count, &event))
+        if (!add_event(buffer, &count, &event))
         {
             fprintf(stderr, "Строка %lu: буфер заполнен. Незаписанных событий: %d.\n",
                     line_number, count);
             fclose(file);
             return EXIT_FAILURE;
         }
-        else if (count > 1)
+        if (count > 1)
         {
             minutes += minutes_between(&buffer[count - 2], &buffer[count - 1]);
+        }
+        if (archive_line == 0 && should_archive(count, minutes))
+        {
+            archive_line = line_number;
         }
     }
 
@@ -112,7 +121,11 @@ int main(int argc, char *argv[])
         }
     }
 
-    if (printf("Прошло минут: %ld\n", minutes) < 0 || fflush(stdout) == EOF)
+    if (printf("Прошло минут: %ld\n", minutes) < 0 ||
+        (archive_line != 0
+             ? printf("Условие архивации выполнено на строке %lu.\n", archive_line)
+             : puts("Условие архивации не выполнено.")) < 0 ||
+        fflush(stdout) == EOF)
     {
         fputs("Ошибка вывода.\n", stderr);
         return EXIT_FAILURE;
@@ -254,6 +267,11 @@ static int minutes_between(const Event *first, const Event *next)
     }
 
     return end - start;
+}
+
+static int should_archive(int count, long minutes)
+{
+    return count >= ARCHIVE_COUNT && minutes >= ARCHIVE_MINUTES;
 }
 
 static int print_event(const Event *event)
