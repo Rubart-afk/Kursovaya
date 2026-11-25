@@ -35,6 +35,7 @@ static const char *parse_event(const char *line, Event *event);
 static int add_event(Event *buffer, int *count, const Event *event);
 static int minutes_between(const Event *first, const Event *next);
 static int should_archive(int count, long minutes);
+static int remove_duplicates(Event *buffer, int count);
 static int print_event(const Event *event);
 
 int main(int argc, char *argv[])
@@ -43,6 +44,8 @@ int main(int argc, char *argv[])
     char line[MAX_LINE + 2];
     Event buffer[MAX_EVENTS];
     int count = 0;
+    int archive_count = 0;
+    int removed = 0;
     long minutes = 0;
     unsigned long line_number = 0;
     unsigned long archive_line = 0;
@@ -103,6 +106,7 @@ int main(int argc, char *argv[])
         if (archive_line == 0 && should_archive(count, minutes))
         {
             archive_line = line_number;
+            archive_count = count;
         }
     }
 
@@ -110,6 +114,16 @@ int main(int argc, char *argv[])
     {
         fputs("Ошибка чтения файла.\n", stderr);
         return EXIT_FAILURE;
+    }
+
+    if (archive_count > 0)
+    {
+        int unique = remove_duplicates(buffer, archive_count);
+
+        removed = archive_count - unique;
+        memmove(buffer + unique, buffer + archive_count,
+                (count - archive_count) * sizeof buffer[0]);
+        count -= removed;
     }
 
     for (int i = 0; i < count; i++)
@@ -123,7 +137,8 @@ int main(int argc, char *argv[])
 
     if (printf("Прошло минут: %ld\n", minutes) < 0 ||
         (archive_line != 0
-             ? printf("Условие архивации выполнено на строке %lu.\n", archive_line)
+             ? printf("Условие архивации выполнено на строке %lu.\n"
+                      "Удалено дубликатов: %d\n", archive_line, removed)
              : puts("Условие архивации не выполнено.")) < 0 ||
         fflush(stdout) == EOF)
     {
@@ -272,6 +287,34 @@ static int minutes_between(const Event *first, const Event *next)
 static int should_archive(int count, long minutes)
 {
     return count >= ARCHIVE_COUNT && minutes >= ARCHIVE_MINUTES;
+}
+
+static int remove_duplicates(Event *buffer, int count)
+{
+    int unique = 0;
+
+    for (int i = 0; i < count; i++)
+    {
+        int j;
+
+        for (j = 0; j < unique; j++)
+        {
+            if (buffer[i].node == buffer[j].node &&
+                buffer[i].messages == buffer[j].messages &&
+                buffer[i].errors == buffer[j].errors)
+            {
+                break;
+            }
+        }
+
+        if (j == unique)
+        {
+            buffer[unique] = buffer[i];
+            unique++;
+        }
+    }
+
+    return unique;
 }
 
 static int print_event(const Event *event)
