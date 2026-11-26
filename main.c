@@ -2,6 +2,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <share.h>
+#else
+#include <sys/stat.h>
+#endif
 
 #define MAX_LINE 255
 #define MAX_VALUE 2147483647L
@@ -36,7 +41,8 @@ static int add_event(Event *buffer, int *count, const Event *event);
 static int minutes_between(const Event *first, const Event *next);
 static int should_archive(int count, long minutes);
 static int remove_duplicates(Event *buffer, int count);
-static int print_event(const Event *event);
+static int print_event(FILE *file, const Event *event);
+static int write_archive(const char *path, const Event *buffer, int count);
 
 int main(int argc, char *argv[])
 {
@@ -51,13 +57,31 @@ int main(int argc, char *argv[])
     unsigned long archive_line = 0;
     int status;
 
-    if (argc != 2)
+    if (argc != 3)
     {
-        fputs("Укажите путь к файлу событий.\n", stderr);
+        fputs("Укажите пути к файлу событий и архиву.\n", stderr);
         return EXIT_FAILURE;
     }
 
+    if (strcmp(argv[1], argv[2]) == 0)
+    {
+        fputs("Файл событий и архив должны быть разными.\n", stderr);
+        return EXIT_FAILURE;
+    }
+
+#ifdef _WIN32
+    file = _fsopen(argv[1], "rb", _SH_DENYWR);
+#else
+    struct stat input_info, archive_info;
+
+    if (stat(argv[1], &input_info) == 0 && stat(argv[2], &archive_info) == 0 &&
+        input_info.st_dev == archive_info.st_dev && input_info.st_ino == archive_info.st_ino)
+    {
+        fputs("Файл событий и архив должны быть разными.\n", stderr);
+        return EXIT_FAILURE;
+    }
     file = fopen(argv[1], "rb");
+#endif
     if (file == NULL)
     {
         fprintf(stderr, "Не удалось открыть файл: %s\n", argv[1]);
@@ -110,8 +134,9 @@ int main(int argc, char *argv[])
         }
     }
 
-    if (fclose(file) == EOF || status == READ_ERROR)
+    if (status == READ_ERROR)
     {
+        fclose(file);
         fputs("Ошибка чтения файла.\n", stderr);
         return EXIT_FAILURE;
     }
@@ -120,15 +145,28 @@ int main(int argc, char *argv[])
     {
         int unique = remove_duplicates(buffer, archive_count);
 
+        if (!write_archive(argv[2], buffer, unique))
+        {
+            fprintf(stderr, "Не удалось записать архив: %s\n", argv[2]);
+            fclose(file);
+            return EXIT_FAILURE;
+        }
+
         removed = archive_count - unique;
         memmove(buffer + unique, buffer + archive_count,
                 (count - archive_count) * sizeof buffer[0]);
         count -= removed;
     }
 
+    if (fclose(file) == EOF)
+    {
+        fputs("Ошибка закрытия файла событий.\n", stderr);
+        return EXIT_FAILURE;
+    }
+
     for (int i = 0; i < count; i++)
     {
-        if (print_event(&buffer[i]) == EOF)
+        if (print_event(stdout, &buffer[i]) == EOF)
         {
             fputs("Ошибка вывода.\n", stderr);
             return EXIT_FAILURE;
@@ -138,7 +176,8 @@ int main(int argc, char *argv[])
     if (printf("Прошло минут: %ld\n", minutes) < 0 ||
         (archive_line != 0
              ? printf("Условие архивации выполнено на строке %lu.\n"
-                      "Удалено дубликатов: %d\n", archive_line, removed)
+                      "Удалено дубликатов: %d\n"
+                      "Записано в архив: %d\n", archive_line, removed, archive_count - removed)
              : puts("Условие архивации не выполнено.")) < 0 ||
         fflush(stdout) == EOF)
     {
@@ -317,13 +356,55 @@ static int remove_duplicates(Event *buffer, int count)
     return unique;
 }
 
-static int print_event(const Event *event)
+static int print_event(FILE *file, const Event *event)
 {
-    if (printf("%02d:%02d %d %d %d\n", event->h, event->m,
-               event->node, event->messages, event->errors) < 0)
+    if (fprintf(file, "%02d:%02d %d %d %d\n", event->h, event->m,
+                event->node, event->messages, event->errors) < 0)
     {
         return EOF;
     }
 
     return 0;
+}
+
+static int write_archive(const char *path, const Event *buffer, int count)
+{
+    FILE *file = fopen(path, "a+b");
+    int ok = 1;
+    long size;
+
+    if (file == NULL)
+    {
+        return 0;
+    }
+
+    if (fseek(file, 0, SEEK_END) != 0 || (size = ftell(file)) < 0)
+    {
+        ok = 0;
+    }
+    else if (size > 0)
+    {
+        int last = EOF;
+
+        if (fseek(file, -1, SEEK_END) == 0)
+        {
+            last = fgetc(file);
+        }
+        if (last == EOF || fseek(file, 0, SEEK_END) != 0 ||
+            (last != '\n' && fputc('\n', file) == EOF))
+        {
+            ok = 0;
+        }
+    }
+
+    for (int i = 0; ok && i < count; i++)
+    {
+        ok = print_event(file, &buffer[i]) != EOF;
+    }
+
+    if (fclose(file) == EOF)
+    {
+        return 0;
+    }
+    return ok;
 }
