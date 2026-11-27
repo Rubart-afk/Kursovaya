@@ -50,7 +50,7 @@ int main(int argc, char *argv[])
     char line[MAX_LINE + 2];
     Event buffer[MAX_EVENTS];
     int count = 0;
-    int archive_count = 0;
+    int written = 0;
     int removed = 0;
     long minutes = 0;
     unsigned long line_number = 0;
@@ -123,14 +123,29 @@ int main(int argc, char *argv[])
             fclose(file);
             return EXIT_FAILURE;
         }
+        if (archive_line != 0)
+        {
+            continue;
+        }
         if (count > 1)
         {
             minutes += minutes_between(&buffer[count - 2], &buffer[count - 1]);
         }
-        if (archive_line == 0 && should_archive(count, minutes))
+        if (should_archive(count, minutes))
         {
+            int unique = remove_duplicates(buffer, count);
+
+            if (!write_archive(argv[2], buffer, unique))
+            {
+                fprintf(stderr, "Не удалось записать архив: %s\n", argv[2]);
+                fclose(file);
+                return EXIT_FAILURE;
+            }
+
+            removed = count - unique;
+            written = unique;
             archive_line = line_number;
-            archive_count = count;
+            count = 0;
         }
     }
 
@@ -139,23 +154,6 @@ int main(int argc, char *argv[])
         fclose(file);
         fputs("Ошибка чтения файла.\n", stderr);
         return EXIT_FAILURE;
-    }
-
-    if (archive_count > 0)
-    {
-        int unique = remove_duplicates(buffer, archive_count);
-
-        if (!write_archive(argv[2], buffer, unique))
-        {
-            fprintf(stderr, "Не удалось записать архив: %s\n", argv[2]);
-            fclose(file);
-            return EXIT_FAILURE;
-        }
-
-        removed = archive_count - unique;
-        memmove(buffer + unique, buffer + archive_count,
-                (count - archive_count) * sizeof buffer[0]);
-        count -= removed;
     }
 
     if (fclose(file) == EOF)
@@ -177,7 +175,7 @@ int main(int argc, char *argv[])
         (archive_line != 0
              ? printf("Условие архивации выполнено на строке %lu.\n"
                       "Удалено дубликатов: %d\n"
-                      "Записано в архив: %d\n", archive_line, removed, archive_count - removed)
+                      "Записано в архив: %d\n", archive_line, removed, written)
              : puts("Условие архивации не выполнено.")) < 0 ||
         fflush(stdout) == EOF)
     {
