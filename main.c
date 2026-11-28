@@ -50,8 +50,8 @@ int main(int argc, char *argv[])
     char line[MAX_LINE + 2];
     Event buffer[MAX_EVENTS];
     int count = 0;
-    int written = 0;
-    int removed = 0;
+    unsigned long written = 0;
+    unsigned long removed = 0;
     long minutes = 0;
     unsigned long line_number = 0;
     unsigned long archive_line = 0;
@@ -123,10 +123,6 @@ int main(int argc, char *argv[])
             fclose(file);
             return EXIT_FAILURE;
         }
-        if (archive_line != 0)
-        {
-            continue;
-        }
         if (count > 1)
         {
             minutes += minutes_between(&buffer[count - 2], &buffer[count - 1]);
@@ -142,10 +138,11 @@ int main(int argc, char *argv[])
                 return EXIT_FAILURE;
             }
 
-            removed = count - unique;
-            written = unique;
+            removed += count - unique;
+            written += unique;
             archive_line = line_number;
             count = 0;
+            minutes = 0;
         }
     }
 
@@ -171,11 +168,11 @@ int main(int argc, char *argv[])
         }
     }
 
-    if (printf("Прошло минут: %ld\n", minutes) < 0 ||
+    if (printf("Прошло минут в текущей порции: %ld\n", minutes) < 0 ||
         (archive_line != 0
-             ? printf("Условие архивации выполнено на строке %lu.\n"
-                      "Удалено дубликатов: %d\n"
-                      "Записано в архив: %d\n", archive_line, removed, written)
+             ? printf("Последняя порция записана на строке %lu.\n"
+                      "Удалено дубликатов: %lu\n"
+                      "Записано в архив: %lu\n", archive_line, removed, written)
              : puts("Условие архивации не выполнено.")) < 0 ||
         fflush(stdout) == EOF)
     {
