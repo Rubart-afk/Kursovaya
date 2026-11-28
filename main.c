@@ -50,6 +50,8 @@ int main(int argc, char *argv[])
     char line[MAX_LINE + 2];
     Event buffer[MAX_EVENTS];
     int count = 0;
+    unsigned long received = 0;
+    unsigned long bad = 0;
     unsigned long written = 0;
     unsigned long removed = 0;
     long minutes = 0;
@@ -111,8 +113,10 @@ int main(int argc, char *argv[])
             error = parse_event(line, &event);
         }
 
+        received++;
         if (error != NULL)
         {
+            bad++;
             fprintf(stderr, "Строка %lu: %s.\n", line_number, error);
             continue;
         }
@@ -170,10 +174,15 @@ int main(int argc, char *argv[])
 
     if (printf("Прошло минут в текущей порции: %ld\n", minutes) < 0 ||
         (archive_line != 0
-             ? printf("Последняя порция записана на строке %lu.\n"
-                      "Удалено дубликатов: %lu\n"
-                      "Записано в архив: %lu\n", archive_line, removed, written)
+             ? printf("Последняя порция записана на строке %lu.\n", archive_line)
              : puts("Условие архивации не выполнено.")) < 0 ||
+        printf("Получено сообщений: %lu\n"
+               "Ошибочных сообщений: %lu\n"
+               "Корректных событий: %lu\n"
+               "Удалено дубликатов: %lu\n"
+               "Записано в архив: %lu\n"
+               "Осталось в буфере: %d\n",
+               received, bad, received - bad, removed, written, count) < 0 ||
         fflush(stdout) == EOF)
     {
         fputs("Ошибка вывода.\n", stderr);
@@ -187,6 +196,7 @@ static int read_line(FILE *file, char *line)
 {
     int count = 0;
     int invalid = 0;
+    int has_data = 0;
     int ch;
 
     while ((ch = fgetc(file)) != EOF && ch != '\n')
@@ -204,6 +214,10 @@ static int read_line(FILE *file, char *line)
         {
             invalid = 1;
         }
+        if (ch == '\0' || strchr(SPACE, ch) == NULL)
+        {
+            has_data = 1;
+        }
     }
 
     if (ch == EOF && ferror(file))
@@ -213,6 +227,11 @@ static int read_line(FILE *file, char *line)
     if (ch == EOF && count == 0)
     {
         return END_OF_FILE;
+    }
+    if (!has_data)
+    {
+        line[0] = '\0';
+        return LINE_OK;
     }
     if (ch == '\n' && count > 0 && count <= MAX_LINE + 1 &&
         line[count - 1] == '\r')
