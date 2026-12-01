@@ -34,6 +34,7 @@ enum
     LINE_INVALID
 };
 
+static int archive_events(const char *input, const char *archive);
 static int read_line(FILE *file, char *line);
 static int read_number(const char **text, int *number);
 static const char *parse_event(const char *line, Event *event);
@@ -45,6 +46,34 @@ static int print_event(FILE *file, const Event *event);
 static int write_archive(const char *path, const Event *buffer, int count);
 
 int main(int argc, char *argv[])
+{
+    if (argc == 4 && strcmp(argv[1], "--archive") == 0)
+    {
+        return archive_events(argv[2], argv[3]);
+    }
+    if (argc == 4 && strcmp(argv[1], "--search") == 0)
+    {
+        fputs("Поиск пока не реализован.\n", stderr);
+        return EXIT_FAILURE;
+    }
+    if (argc == 3 && strcmp(argv[1], "--sort") == 0)
+    {
+        fputs("Сортировка пока не реализована.\n", stderr);
+        return EXIT_FAILURE;
+    }
+    if (argc == 3 && strncmp(argv[1], "--", 2) != 0)
+    {
+        return archive_events(argv[1], argv[2]);
+    }
+
+    fputs("Укажите режим и аргументы:\n"
+          "  --archive <файл событий> <архив>\n"
+          "  --search <архив> <номер узла>\n"
+          "  --sort <архив>\n", stderr);
+    return EXIT_FAILURE;
+}
+
+static int archive_events(const char *input, const char *archive)
 {
     FILE *file;
     char line[MAX_LINE + 2];
@@ -59,34 +88,28 @@ int main(int argc, char *argv[])
     unsigned long archive_line = 0;
     int status;
 
-    if (argc != 3)
-    {
-        fputs("Укажите пути к файлу событий и архиву.\n", stderr);
-        return EXIT_FAILURE;
-    }
-
-    if (strcmp(argv[1], argv[2]) == 0)
+    if (strcmp(input, archive) == 0)
     {
         fputs("Файл событий и архив должны быть разными.\n", stderr);
         return EXIT_FAILURE;
     }
 
 #ifdef _WIN32
-    file = _fsopen(argv[1], "rb", _SH_DENYWR);
+    file = _fsopen(input, "rb", _SH_DENYWR);
 #else
     struct stat input_info, archive_info;
 
-    if (stat(argv[1], &input_info) == 0 && stat(argv[2], &archive_info) == 0 &&
+    if (stat(input, &input_info) == 0 && stat(archive, &archive_info) == 0 &&
         input_info.st_dev == archive_info.st_dev && input_info.st_ino == archive_info.st_ino)
     {
         fputs("Файл событий и архив должны быть разными.\n", stderr);
         return EXIT_FAILURE;
     }
-    file = fopen(argv[1], "rb");
+    file = fopen(input, "rb");
 #endif
     if (file == NULL)
     {
-        fprintf(stderr, "Не удалось открыть файл: %s\n", argv[1]);
+        fprintf(stderr, "Не удалось открыть файл: %s\n", input);
         return EXIT_FAILURE;
     }
 
@@ -135,9 +158,9 @@ int main(int argc, char *argv[])
         {
             int unique = remove_duplicates(buffer, count);
 
-            if (!write_archive(argv[2], buffer, unique))
+            if (!write_archive(archive, buffer, unique))
             {
-                fprintf(stderr, "Не удалось записать архив: %s\n", argv[2]);
+                fprintf(stderr, "Не удалось записать архив: %s\n", archive);
                 fclose(file);
                 return EXIT_FAILURE;
             }
