@@ -35,6 +35,8 @@ enum
 };
 
 static int archive_events(const char *input, const char *archive);
+static int inspect_archive(const char *path);
+static int read_event(FILE *file, Event *event, unsigned long *line_number);
 static int read_line(FILE *file, char *line);
 static int read_number(const char **text, int *number);
 static const char *parse_event(const char *line, Event *event);
@@ -53,13 +55,11 @@ int main(int argc, char *argv[])
     }
     if (argc == 4 && strcmp(argv[1], "--search") == 0)
     {
-        fputs("Поиск пока не реализован.\n", stderr);
-        return EXIT_FAILURE;
+        return inspect_archive(argv[2]);
     }
     if (argc == 3 && strcmp(argv[1], "--sort") == 0)
     {
-        fputs("Сортировка пока не реализована.\n", stderr);
-        return EXIT_FAILURE;
+        return inspect_archive(argv[2]);
     }
     if (argc == 3 && strncmp(argv[1], "--", 2) != 0)
     {
@@ -76,8 +76,8 @@ int main(int argc, char *argv[])
 static int archive_events(const char *input, const char *archive)
 {
     FILE *file;
-    char line[MAX_LINE + 2];
     Event buffer[MAX_EVENTS];
+    Event event;
     int count = 0;
     unsigned long received = 0;
     unsigned long bad = 0;
@@ -113,34 +113,12 @@ static int archive_events(const char *input, const char *archive)
         return EXIT_FAILURE;
     }
 
-    while ((status = read_line(file, line)) > END_OF_FILE)
+    while ((status = read_event(file, &event, &line_number)) > END_OF_FILE)
     {
-        Event event;
-        const char *error;
-
-        line_number++;
-        if (status == LINE_TOO_LONG)
-        {
-            error = "строка длиннее 255 символов";
-        }
-        else if (status == LINE_INVALID)
-        {
-            error = "недопустимый символ";
-        }
-        else if (line[strspn(line, SPACE)] == '\0')
-        {
-            continue;
-        }
-        else
-        {
-            error = parse_event(line, &event);
-        }
-
         received++;
-        if (error != NULL)
+        if (status == LINE_INVALID)
         {
             bad++;
-            fprintf(stderr, "Строка %lu: %s.\n", line_number, error);
             continue;
         }
         if (!add_event(buffer, &count, &event))
@@ -213,6 +191,79 @@ static int archive_events(const char *input, const char *archive)
     }
 
     return EXIT_SUCCESS;
+}
+
+static int inspect_archive(const char *path)
+{
+    FILE *file = fopen(path, "rb");
+    Event event;
+    unsigned long line_number = 0;
+    unsigned long count = 0;
+    int status;
+
+    if (file == NULL)
+    {
+        fprintf(stderr, "Не удалось открыть архив: %s\n", path);
+        return EXIT_FAILURE;
+    }
+
+    while ((status = read_event(file, &event, &line_number)) > END_OF_FILE)
+    {
+        if (status == LINE_OK)
+        {
+            count++;
+        }
+    }
+
+    if (fclose(file) == EOF || status == READ_ERROR)
+    {
+        fprintf(stderr, "Ошибка чтения архива: %s\n", path);
+        return EXIT_FAILURE;
+    }
+    if (printf("Прочитано записей архива: %lu\n", count) < 0 || fflush(stdout) == EOF)
+    {
+        fputs("Ошибка вывода.\n", stderr);
+        return EXIT_FAILURE;
+    }
+    return EXIT_SUCCESS;
+}
+
+static int read_event(FILE *file, Event *event, unsigned long *line_number)
+{
+    char line[MAX_LINE + 2];
+    int status;
+    const char *error;
+
+    do
+    {
+        status = read_line(file, line);
+        if (status <= END_OF_FILE)
+        {
+            return status;
+        }
+        (*line_number)++;
+    }
+    while (status == LINE_OK && line[0] == '\0');
+
+    if (status == LINE_TOO_LONG)
+    {
+        error = "строка длиннее 255 символов";
+    }
+    else if (status == LINE_INVALID)
+    {
+        error = "недопустимый символ";
+    }
+    else
+    {
+        error = parse_event(line, event);
+    }
+
+    if (error != NULL)
+    {
+        fprintf(stderr, "Строка %lu: %s.\n", *line_number, error);
+        return LINE_INVALID;
+    }
+    return LINE_OK;
 }
 
 static int read_line(FILE *file, char *line)
