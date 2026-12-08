@@ -54,6 +54,30 @@ def check_sort(exe, archive):
     assert archive.read_bytes() == data
 
 
+def check_bad_archive(exe, archive):
+    rows = ["10:00 3 120 2", "10:01 3 125 4"]
+    data = "\r\n".join([rows[0], "", "24:00 3 120 2", "x" * 256, rows[1]]).encode("ascii")
+    archive.write_bytes(data)
+    modes = [
+        (("--search", archive, "3"), rows + ["Найдено записей: 2"]),
+        (("--sort", archive), rows[::-1]),
+    ]
+    for args, expected in modes:
+        result = run(exe, *args)
+        assert result.returncode == 0, result
+        assert result.stdout.splitlines() == expected, result
+        assert [line.split(":")[0] for line in result.stderr.splitlines()] == [
+            "Строка 3", "Строка 4"
+        ], result
+        assert archive.read_bytes() == data
+
+        missing = archive.with_name("missing.txt")
+        result = run(exe, args[0], missing, *args[2:])
+        assert result.returncode != 0 and not result.stdout, result
+        assert "Не удалось открыть архив" in result.stderr, result
+        assert not missing.exists()
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit("Укажите путь к исполняемому файлу программы.")
@@ -63,6 +87,7 @@ def main():
         archive = Path(tmp) / "archive.txt"
         check_search(exe, archive)
         check_sort(exe, archive)
+        check_bad_archive(exe, archive)
 
     print("Проверки дополнительных режимов прошли.")
 
