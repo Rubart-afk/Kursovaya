@@ -35,7 +35,7 @@ enum
 };
 
 static int archive_events(const char *input, const char *archive);
-static int inspect_archive(const char *path);
+static int inspect_archive(const char *path, int node);
 static int read_event(FILE *file, Event *event, unsigned long *line_number);
 static int read_line(FILE *file, char *line);
 static int read_number(const char **text, int *number);
@@ -55,11 +55,19 @@ int main(int argc, char *argv[])
     }
     if (argc == 4 && strcmp(argv[1], "--search") == 0)
     {
-        return inspect_archive(argv[2]);
+        const char *text = argv[3];
+        int node;
+
+        if (!read_number(&text, &node) || *text != '\0')
+        {
+            fputs("Неверный номер узла. Укажите целое число от 0 до 2147483647.\n", stderr);
+            return EXIT_FAILURE;
+        }
+        return inspect_archive(argv[2], node);
     }
     if (argc == 3 && strcmp(argv[1], "--sort") == 0)
     {
-        return inspect_archive(argv[2]);
+        return inspect_archive(argv[2], -1);
     }
     if (argc == 3 && strncmp(argv[1], "--", 2) != 0)
     {
@@ -193,7 +201,7 @@ static int archive_events(const char *input, const char *archive)
     return EXIT_SUCCESS;
 }
 
-static int inspect_archive(const char *path)
+static int inspect_archive(const char *path, int node)
 {
     FILE *file = fopen(path, "rb");
     Event event;
@@ -209,8 +217,14 @@ static int inspect_archive(const char *path)
 
     while ((status = read_event(file, &event, &line_number)) > END_OF_FILE)
     {
-        if (status == LINE_OK)
+        if (status == LINE_OK && (node < 0 || event.node == node))
         {
+            if (node >= 0 && print_event(stdout, &event) == EOF)
+            {
+                fclose(file);
+                fputs("Ошибка вывода.\n", stderr);
+                return EXIT_FAILURE;
+            }
             count++;
         }
     }
@@ -220,7 +234,8 @@ static int inspect_archive(const char *path)
         fprintf(stderr, "Ошибка чтения архива: %s\n", path);
         return EXIT_FAILURE;
     }
-    if (printf("Прочитано записей архива: %lu\n", count) < 0 || fflush(stdout) == EOF)
+    if (printf(node < 0 ? "Прочитано записей архива: %lu\n" : "Найдено записей: %lu\n",
+               count) < 0 || fflush(stdout) == EOF)
     {
         fputs("Ошибка вывода.\n", stderr);
         return EXIT_FAILURE;
