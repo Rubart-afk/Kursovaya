@@ -78,6 +78,27 @@ def check_bad_archive(exe, archive):
         assert not missing.exists()
 
 
+def check_all_modes(exe, archive):
+    source = archive.with_name("events.txt")
+    archive = archive.with_name("generated_archive.txt")
+    rows = ["10:00 3 120 2", "10:01 4 100 0", "11:00 3 125 4"]
+    source.write_text("\n".join([rows[0]] * 28 + rows[1:]) + "\n", encoding="ascii")
+
+    result = run(exe, "--archive", source, archive)
+    assert result.returncode == 0 and not result.stderr, result
+    data = ("\n".join(rows) + "\n").encode("ascii")
+    assert archive.read_bytes() == data
+
+    result = run(exe, "--search", archive, "3")
+    assert result.returncode == 0 and not result.stderr, result
+    assert result.stdout.splitlines() == [rows[0], rows[2], "Найдено записей: 2"], result
+
+    result = run(exe, "--sort", archive)
+    assert result.returncode == 0 and not result.stderr, result
+    assert result.stdout.splitlines() == [rows[2], rows[0], rows[1]], result
+    assert archive.read_bytes() == data
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit("Укажите путь к исполняемому файлу программы.")
@@ -88,6 +109,7 @@ def main():
         check_search(exe, archive)
         check_sort(exe, archive)
         check_bad_archive(exe, archive)
+        check_all_modes(exe, archive)
 
     print("Проверки дополнительных режимов прошли.")
 
