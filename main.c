@@ -3,11 +3,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef _WIN32
-#include <share.h>
-#else
-#include <sys/stat.h>
-#endif
 
 #define MAX_LINE 255
 #define MAX_VALUE 2147483647L
@@ -105,19 +100,7 @@ static int archive_events(const char *input, const char *archive)
         return EXIT_FAILURE;
     }
 
-#ifdef _WIN32
-    file = _fsopen(input, "rb", _SH_DENYWR);
-#else
-    struct stat input_info, archive_info;
-
-    if (stat(input, &input_info) == 0 && stat(archive, &archive_info) == 0 &&
-        input_info.st_dev == archive_info.st_dev && input_info.st_ino == archive_info.st_ino)
-    {
-        fputs("Файл событий и архив должны быть разными.\n", stderr);
-        return EXIT_FAILURE;
-    }
     file = fopen(input, "rb");
-#endif
     if (file == NULL)
     {
         fprintf(stderr, "Не удалось открыть файл: %s\n", input);
