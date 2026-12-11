@@ -184,10 +184,22 @@ static int archive_events(const char *input, const char *archive)
         }
     }
 
-    if (printf("Прошло минут в текущей порции: %ld\n", minutes) < 0 ||
-        (archive_line != 0
-             ? printf("Последняя порция записана на строке %lu.\n", archive_line)
-             : puts("Условие архивации не выполнено.")) < 0 ||
+    if (printf("Прошло минут в текущей порции: %ld\n", minutes) < 0)
+    {
+        fputs("Ошибка вывода.\n", stderr);
+        return EXIT_FAILURE;
+    }
+
+    if (archive_line != 0)
+    {
+        status = printf("Последняя порция записана на строке %lu.\n", archive_line);
+    }
+    else
+    {
+        status = puts("Условие архивации не выполнено.");
+    }
+
+    if (status < 0 ||
         printf("Получено сообщений: %lu\n"
                "Ошибочных сообщений: %lu\n"
                "Корректных событий: %lu\n"
@@ -391,8 +403,9 @@ static int read_line(FILE *file, char *line)
         if (ch == '\0')
         {
             invalid = 1;
+            has_data = 1;
         }
-        if (ch == '\0' || strchr(SPACE, ch) == NULL)
+        else if (strchr(SPACE, ch) == NULL)
         {
             has_data = 1;
         }
@@ -550,13 +563,9 @@ static int remove_duplicates(Event *buffer, int count)
 
 static int print_event(FILE *file, const Event *event)
 {
-    if (fprintf(file, "%02d:%02d %d %d %d\n", event->h, event->m,
-                event->node, event->messages, event->errors) < 0)
-    {
-        return EOF;
-    }
-
-    return 0;
+    int result = fprintf(file, "%02d:%02d %d %d %d\n", event->h, event->m,
+                         event->node, event->messages, event->errors);
+    return result < 0 ? EOF : 0;
 }
 
 static int write_archive(const char *path, const Event *buffer, int count)
@@ -576,13 +585,10 @@ static int write_archive(const char *path, const Event *buffer, int count)
     }
     else if (size > 0)
     {
-        int last = EOF;
+        int last;
 
-        if (fseek(file, -1, SEEK_END) == 0)
-        {
-            last = fgetc(file);
-        }
-        if (last == EOF || fseek(file, 0, SEEK_END) != 0 ||
+        if (fseek(file, -1, SEEK_END) != 0 || (last = fgetc(file)) == EOF ||
+            fseek(file, 0, SEEK_END) != 0 ||
             (last != '\n' && fputc('\n', file) == EOF))
         {
             ok = 0;
