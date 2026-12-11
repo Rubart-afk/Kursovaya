@@ -3,7 +3,6 @@
 #endif
 
 #include <errno.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,9 +49,6 @@ enum
 };
 
 static int archive_events(const char *input, const char *archive);
-static int search_archive(const char *path, int node);
-static int sort_archive(const char *path);
-static void sort_events(Event *events, size_t count);
 static int read_event(FILE *file, Event *event, unsigned long *line_number);
 static int read_line(FILE *file, char *line);
 static int read_number(const char **text, int *number);
@@ -71,31 +67,12 @@ int main(int argc, char *argv[])
     {
         return archive_events(argv[2], argv[3]);
     }
-    if (argc == 4 && strcmp(argv[1], "--search") == 0)
-    {
-        const char *text = argv[3];
-        int node;
-
-        if (!read_number(&text, &node) || *text != '\0')
-        {
-            fputs("Неверный номер узла. Укажите целое число от 0 до 2147483647.\n", stderr);
-            return EXIT_FAILURE;
-        }
-        return search_archive(argv[2], node);
-    }
-    if (argc == 3 && strcmp(argv[1], "--sort") == 0)
-    {
-        return sort_archive(argv[2]);
-    }
     if (argc == 3 && strncmp(argv[1], "--", 2) != 0)
     {
         return archive_events(argv[1], argv[2]);
     }
 
-    fputs("Укажите режим и аргументы:\n"
-          "  --archive <файл событий> <архив>\n"
-          "  --search <архив> <номер узла>\n"
-          "  --sort <архив>\n", stderr);
+    fputs("Укажите два пути: <файл событий> <архив>.\n", stderr);
     return EXIT_FAILURE;
 }
 
@@ -225,134 +202,6 @@ static int archive_events(const char *input, const char *archive)
     }
 
     return EXIT_SUCCESS;
-}
-
-static int search_archive(const char *path, int node)
-{
-    FILE *file = fopen(path, "rb");
-    Event event;
-    unsigned long line_number = 0;
-    unsigned long count = 0;
-    int status;
-
-    if (file == NULL)
-    {
-        fprintf(stderr, "Не удалось открыть архив: %s\n", path);
-        return EXIT_FAILURE;
-    }
-
-    while ((status = read_event(file, &event, &line_number)) > END_OF_FILE)
-    {
-        if (status == LINE_OK && event.node == node)
-        {
-            if (print_event(stdout, &event) == EOF)
-            {
-                fclose(file);
-                fputs("Ошибка вывода.\n", stderr);
-                return EXIT_FAILURE;
-            }
-            count++;
-        }
-    }
-
-    if (fclose(file) == EOF || status == READ_ERROR)
-    {
-        fprintf(stderr, "Ошибка чтения архива: %s\n", path);
-        return EXIT_FAILURE;
-    }
-    if (printf("Найдено записей: %lu\n", count) < 0 || fflush(stdout) == EOF)
-    {
-        fputs("Ошибка вывода.\n", stderr);
-        return EXIT_FAILURE;
-    }
-    return EXIT_SUCCESS;
-}
-
-static int sort_archive(const char *path)
-{
-    FILE *file = fopen(path, "rb");
-    Event *events = NULL;
-    Event event;
-    size_t count = 0;
-    size_t capacity = 0;
-    unsigned long line_number = 0;
-    int status;
-
-    if (file == NULL)
-    {
-        fprintf(stderr, "Не удалось открыть архив: %s\n", path);
-        return EXIT_FAILURE;
-    }
-
-    while ((status = read_event(file, &event, &line_number)) > END_OF_FILE)
-    {
-        if (status != LINE_OK)
-        {
-            continue;
-        }
-        if (count == capacity)
-        {
-            Event *more = NULL;
-
-            if (capacity <= SIZE_MAX / sizeof *events / 2)
-            {
-                capacity = capacity == 0 ? 32 : capacity * 2;
-                more = realloc(events, capacity * sizeof *events);
-            }
-            if (more == NULL)
-            {
-                free(events);
-                fclose(file);
-                fputs("Не хватает памяти для сортировки архива.\n", stderr);
-                return EXIT_FAILURE;
-            }
-            events = more;
-        }
-
-        events[count++] = event;
-    }
-
-    if (fclose(file) == EOF || status == READ_ERROR)
-    {
-        free(events);
-        fprintf(stderr, "Ошибка чтения архива: %s\n", path);
-        return EXIT_FAILURE;
-    }
-
-    sort_events(events, count);
-    for (size_t i = 0; i < count; i++)
-    {
-        if (print_event(stdout, &events[i]) == EOF)
-        {
-            free(events);
-            fputs("Ошибка вывода.\n", stderr);
-            return EXIT_FAILURE;
-        }
-    }
-    free(events);
-
-    if (fflush(stdout) == EOF)
-    {
-        fputs("Ошибка вывода.\n", stderr);
-        return EXIT_FAILURE;
-    }
-    return EXIT_SUCCESS;
-}
-
-static void sort_events(Event *events, size_t count)
-{
-    for (size_t i = 1; i < count; i++)
-    {
-        Event event = events[i];
-        size_t j = i;
-
-        while (j > 0 && events[j - 1].errors < event.errors)
-        {
-            events[j] = events[j - 1];
-            j--;
-        }
-        events[j] = event;
-    }
 }
 
 static int read_event(FILE *file, Event *event, unsigned long *line_number)
