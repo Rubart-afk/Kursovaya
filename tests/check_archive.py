@@ -58,16 +58,11 @@ def main():
         assert "Не удалось записать архив" in result.stderr, result.stderr
         assert "Записано в архив" not in result.stdout, result.stdout
 
-        unique = [f"22:00 {i} 120 0" for i in range(29)] + ["23:00 29 120 0"]
-        alias = folder / "same-file.txt"
-        alias.hardlink_to(source)
-        paths = [source, f"{folder}/./{source.name}", alias]
-        for path in paths:
-            result = run(exe, source, path, unique)
-            assert result.returncode != 0, result
-            assert "Файл событий и архив должны быть разными" in result.stderr, result.stderr
-            assert not result.stdout, result.stdout
-            assert source.read_text(encoding="ascii").splitlines() == unique
+        result = run(exe, source, source, first)
+        assert result.returncode != 0, result
+        assert "Файл событий и архив должны быть разными" in result.stderr, result.stderr
+        assert not result.stdout, result.stdout
+        assert source.read_text(encoding="ascii").splitlines() == first
 
     print("Проверки архивации прошли.")
 

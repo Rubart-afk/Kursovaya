@@ -1,19 +1,7 @@
-#ifndef _WIN32
-#define _POSIX_C_SOURCE 200809L
-#endif
-
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#ifdef _WIN32
-#include <io.h>
-#include <windows.h>
-#else
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
 
 #define MAX_LINE 255
 #define MAX_VALUE 2147483647L
@@ -41,25 +29,17 @@ enum
     LINE_INVALID
 };
 
-enum
-{
-    ARCHIVE_SAME_FILE = -1,
-    ARCHIVE_ERROR,
-    ARCHIVE_WRITTEN
-};
-
-static int archive_events(const char *input, const char *archive);
-static int read_event(FILE *file, Event *event, unsigned long *line_number);
-static int read_line(FILE *file, char *line);
-static int read_number(const char **text, int *number);
-static const char *parse_event(const char *line, Event *event);
-static int add_event(Event *buffer, int *count, const Event *event);
-static int minutes_between(const Event *first, const Event *next);
-static int should_archive(int count, long minutes);
-static int remove_duplicates(Event *buffer, int count);
-static int print_event(FILE *file, const Event *event);
-static int write_archive(FILE *input, const char *path, const Event *buffer, int count);
-static int compare_files(FILE *input, FILE *archive);
+int archive_events(const char *input, const char *archive);
+int read_event(FILE *file, Event *event, unsigned long *line_number);
+int read_line(FILE *file, char *line);
+int read_number(const char **text, int *number);
+const char *parse_event(const char *line, Event *event);
+int add_event(Event *buffer, int *count, const Event *event);
+int minutes_between(const Event *first, const Event *next);
+int should_archive(int count, long minutes);
+int remove_duplicates(Event *buffer, int count);
+int print_event(FILE *file, const Event *event);
+int write_archive(const char *path, const Event *buffer, int count);
 
 int main(int argc, char *argv[])
 {
@@ -76,7 +56,7 @@ int main(int argc, char *argv[])
     return EXIT_FAILURE;
 }
 
-static int archive_events(const char *input, const char *archive)
+int archive_events(const char *input, const char *archive)
 {
     FILE *file;
     Event buffer[MAX_EVENTS];
@@ -126,18 +106,10 @@ static int archive_events(const char *input, const char *archive)
         if (should_archive(count, minutes))
         {
             int unique = remove_duplicates(buffer, count);
-            int result = write_archive(file, archive, buffer, unique);
 
-            if (result != ARCHIVE_WRITTEN)
+            if (!write_archive(archive, buffer, unique))
             {
-                if (result == ARCHIVE_SAME_FILE)
-                {
-                    fputs("Файл событий и архив должны быть разными.\n", stderr);
-                }
-                else
-                {
-                    fprintf(stderr, "Не удалось записать архив: %s\n", archive);
-                }
+                fprintf(stderr, "Не удалось записать архив: %s\n", archive);
                 fclose(file);
                 return EXIT_FAILURE;
             }
@@ -204,7 +176,7 @@ static int archive_events(const char *input, const char *archive)
     return EXIT_SUCCESS;
 }
 
-static int read_event(FILE *file, Event *event, unsigned long *line_number)
+int read_event(FILE *file, Event *event, unsigned long *line_number)
 {
     char line[MAX_LINE + 2];
     int status;
@@ -242,7 +214,7 @@ static int read_event(FILE *file, Event *event, unsigned long *line_number)
     return LINE_OK;
 }
 
-static int read_line(FILE *file, char *line)
+int read_line(FILE *file, char *line)
 {
     int count = 0;
     int invalid = 0;
@@ -298,7 +270,7 @@ static int read_line(FILE *file, char *line)
     return invalid ? LINE_INVALID : LINE_OK;
 }
 
-static int read_number(const char **text, int *number)
+int read_number(const char **text, int *number)
 {
     char digits[MAX_LINE + 1];
     int length = 0;
@@ -322,7 +294,7 @@ static int read_number(const char **text, int *number)
     return 1;
 }
 
-static const char *parse_event(const char *line, Event *event)
+const char *parse_event(const char *line, Event *event)
 {
     const char *text = line + strspn(line, SPACE);
     size_t spaces;
@@ -363,7 +335,7 @@ static const char *parse_event(const char *line, Event *event)
     return NULL;
 }
 
-static int add_event(Event *buffer, int *count, const Event *event)
+int add_event(Event *buffer, int *count, const Event *event)
 {
     if (*count >= MAX_EVENTS)
     {
@@ -375,7 +347,7 @@ static int add_event(Event *buffer, int *count, const Event *event)
     return 1;
 }
 
-static int minutes_between(const Event *first, const Event *next)
+int minutes_between(const Event *first, const Event *next)
 {
     int start = first->h * 60 + first->m;
     int end = next->h * 60 + next->m;
@@ -388,12 +360,12 @@ static int minutes_between(const Event *first, const Event *next)
     return end - start;
 }
 
-static int should_archive(int count, long minutes)
+int should_archive(int count, long minutes)
 {
     return count >= ARCHIVE_COUNT && minutes >= ARCHIVE_MINUTES;
 }
 
-static int remove_duplicates(Event *buffer, int count)
+int remove_duplicates(Event *buffer, int count)
 {
     int unique = 0;
 
@@ -421,30 +393,22 @@ static int remove_duplicates(Event *buffer, int count)
     return unique;
 }
 
-static int print_event(FILE *file, const Event *event)
+int print_event(FILE *file, const Event *event)
 {
     int result = fprintf(file, "%02d:%02d %d %d %d\n", event->h, event->m,
                          event->node, event->messages, event->errors);
     return result < 0 ? EOF : 0;
 }
 
-static int write_archive(FILE *input, const char *path, const Event *buffer, int count)
+int write_archive(const char *path, const Event *buffer, int count)
 {
     FILE *file = fopen(path, "a+b");
     int ok = 1;
-    int comparison;
     long size;
 
     if (file == NULL)
     {
-        return ARCHIVE_ERROR;
-    }
-
-    comparison = compare_files(input, file);
-    if (comparison != 0)
-    {
-        fclose(file);
-        return comparison > 0 ? ARCHIVE_SAME_FILE : ARCHIVE_ERROR;
+        return 0;
     }
 
     if (fseek(file, 0, SEEK_END) != 0 || (size = ftell(file)) < 0)
@@ -470,33 +434,7 @@ static int write_archive(FILE *input, const char *path, const Event *buffer, int
 
     if (fclose(file) == EOF)
     {
-        return ARCHIVE_ERROR;
+        return 0;
     }
-    return ok ? ARCHIVE_WRITTEN : ARCHIVE_ERROR;
-}
-
-static int compare_files(FILE *input, FILE *archive)
-{
-#ifdef _WIN32
-    BY_HANDLE_FILE_INFORMATION first, second;
-    HANDLE input_handle = (HANDLE)_get_osfhandle(_fileno(input));
-    HANDLE archive_handle = (HANDLE)_get_osfhandle(_fileno(archive));
-
-    if (!GetFileInformationByHandle(input_handle, &first) ||
-        !GetFileInformationByHandle(archive_handle, &second))
-    {
-        return -1;
-    }
-    return first.dwVolumeSerialNumber == second.dwVolumeSerialNumber &&
-           first.nFileIndexHigh == second.nFileIndexHigh &&
-           first.nFileIndexLow == second.nFileIndexLow;
-#else
-    struct stat first, second;
-
-    if (fstat(fileno(input), &first) != 0 || fstat(fileno(archive), &second) != 0)
-    {
-        return -1;
-    }
-    return first.st_dev == second.st_dev && first.st_ino == second.st_ino;
-#endif
+    return ok;
 }
