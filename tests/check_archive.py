@@ -64,6 +64,24 @@ def main():
         assert not result.stdout, result.stdout
         assert source.read_text(encoding="ascii").splitlines() == first
 
+        # Неполная запись не должна забирать поле из следующей строки.
+        valid = b"10:01\t2 100 0"
+        source.write_bytes(b"\r\n10:00 1 5\r\n" + valid.ljust(255) +
+                           b"\r\n" + valid.ljust(256) +
+                           b"\n10:05 2147483648 0 0\n10:06 1 1 0\x00\n"
+                           b"10:07 1 1 0 extra\n10:08 2147483647 0 1")
+        result = subprocess.run([exe, source, archive], capture_output=True,
+                                encoding="utf-8", timeout=5)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines()[:2] == [
+            "10:01 2 100 0", "10:08 2147483647 0 1"
+        ], result.stdout
+        assert [line.split(":")[0] for line in result.stderr.splitlines()] == [
+            f"Строка {n}" for n in (2, 4, 5, 6, 7)
+        ], result.stderr
+        assert "Ошибочных сообщений: 5" in result.stdout
+        assert archive.read_text(encoding="ascii") == expected
+
     print("Проверки архивации прошли.")
 
 

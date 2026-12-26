@@ -9,7 +9,6 @@
 #define DAY_MINUTES 1440
 #define ARCHIVE_MINUTES 60
 #define ARCHIVE_COUNT 30
-#define SPACE " \t\r\v\f"
 
 typedef struct
 {
@@ -25,15 +24,11 @@ enum
     READ_ERROR = -1,
     END_OF_FILE,
     LINE_OK,
-    LINE_TOO_LONG,
     LINE_INVALID
 };
 
 int archive_events(const char *input, const char *archive);
 int read_event(FILE *file, Event *event, unsigned long *line_number);
-int read_line(FILE *file, char *line);
-int read_number(const char **text, int *number);
-const char *parse_event(const char *line, Event *event);
 int add_event(Event *buffer, int *count, const Event *event);
 int minutes_between(const Event *first, const Event *next);
 int should_archive(int count, long minutes);
@@ -41,6 +36,7 @@ int remove_duplicates(Event *buffer, int count);
 int print_event(FILE *file, const Event *event);
 int write_archive(const char *path, const Event *buffer, int count);
 
+// Оба варианта запуска передают путь к событиям и путь к архиву.
 int main(int argc, char *argv[])
 {
     if (argc == 4 && strcmp(argv[1], "--archive") == 0)
@@ -56,6 +52,7 @@ int main(int argc, char *argv[])
     return EXIT_FAILURE;
 }
 
+// Ошибочные строки входят в статистику, но не меняют время порции.
 int archive_events(const char *input, const char *archive)
 {
     FILE *file;
@@ -117,6 +114,7 @@ int archive_events(const char *input, const char *archive)
             removed += count - unique;
             written += unique;
             archive_line = line_number;
+            // Начинаем новую порцию только после успешной записи.
             count = 0;
             minutes = 0;
         }
@@ -176,36 +174,89 @@ int archive_events(const char *input, const char *archive)
     return EXIT_SUCCESS;
 }
 
+// Пустые строки влияют только на номер строки.
 int read_event(FILE *file, Event *event, unsigned long *line_number)
 {
-    char line[MAX_LINE + 2];
-    int status;
-    const char *error;
+    char field[5][MAX_LINE + 1];
+    char symbol[2];
+    int *values[] = {&event->h, &event->m, &event->node,
+                     &event->messages, &event->errors};
+    long start;
+    const char *error = NULL;
 
-    do
+    for (;;)
     {
-        status = read_line(file, line);
-        if (status <= END_OF_FILE)
+        start = ftell(file);
+        if (start < 0)
         {
-            return status;
+            return READ_ERROR;
+        }
+        // Пропускаем пробелы, оставляя перевод строки для отдельной проверки.
+        fscanf(file, "%*[ \t\r\v\f]");
+        int status = fscanf(file, "%1[\n]", symbol);
+        if (status == EOF)
+        {
+            return ferror(file) ? READ_ERROR : END_OF_FILE;
         }
         (*line_number)++;
+        if (status == 0)
+        {
+            break;
+        }
     }
-    while (status == LINE_OK && line[0] == '\0');
 
-    if (status == LINE_TOO_LONG)
+    // Читаем пять полей. Пробелы и табуляция не захватывают следующую строку.
+    int fields = fscanf(file, "%255[0-9]:%255[0-9]%*[ \t]%255[0-9]"
+                        "%*[ \t]%255[0-9]%*[ \t]%255[0-9]",
+                        field[0], field[1], field[2], field[3], field[4]);
+
+    fscanf(file, "%*[ \t\v\f]");
+    long end = ftell(file);
+    // При подсчёте длины исключаем CRLF или одиночный LF.
+    int cr = fscanf(file, "%1[\r]", symbol);
+    int lf = fscanf(file, "%1[\n]", symbol);
+    if (ferror(file) || end < 0)
+    {
+        return READ_ERROR;
+    }
+    if (lf == 0)
+    {
+        // Отбрасываем остаток неверной записи до конца этой же строки.
+        fscanf(file, "%*[^\n]");
+        fscanf(file, "%1[\n]", symbol);
+        if (ferror(file))
+        {
+            return READ_ERROR;
+        }
+        error = "лишние данные или неверный разделитель";
+    }
+    else if (end - start + (cr == 1 && lf == EOF) > MAX_LINE)
     {
         error = "строка длиннее 255 символов";
     }
-    else if (status == LINE_INVALID)
+    else if (fields != 5)
     {
-        error = "недопустимый символ";
-    }
-    else
-    {
-        error = parse_event(line, event);
+        error = "ожидается запись час:минута узел сообщения ошибки";
     }
 
+    // Проверяем диапазон до преобразования в int.
+    for (int i = 0; i < 5 && error == NULL; i++)
+    {
+        errno = 0;
+        unsigned long value = strtoul(field[i], NULL, 10);
+        if (errno == ERANGE || value > MAX_VALUE)
+        {
+            error = "число вне диапазона";
+        }
+        else
+        {
+            *values[i] = (int)value;
+        }
+    }
+    if (error == NULL && (event->h > 23 || event->m > 59))
+    {
+        error = "неверное время";
+    }
     if (error != NULL)
     {
         fprintf(stderr, "Строка %lu: %s.\n", *line_number, error);
@@ -214,127 +265,7 @@ int read_event(FILE *file, Event *event, unsigned long *line_number)
     return LINE_OK;
 }
 
-int read_line(FILE *file, char *line)
-{
-    int count = 0;
-    int invalid = 0;
-    int has_data = 0;
-    int ch;
-
-    while ((ch = fgetc(file)) != EOF && ch != '\n')
-    {
-        if (count < MAX_LINE + 1)
-        {
-            line[count++] = (char)ch;
-        }
-        else
-        {
-            count = MAX_LINE + 2;
-        }
-
-        if (ch == '\0')
-        {
-            invalid = 1;
-            has_data = 1;
-        }
-        else if (strchr(SPACE, ch) == NULL)
-        {
-            has_data = 1;
-        }
-    }
-
-    if (ch == EOF && ferror(file))
-    {
-        return READ_ERROR;
-    }
-    if (ch == EOF && count == 0)
-    {
-        return END_OF_FILE;
-    }
-    if (!has_data)
-    {
-        line[0] = '\0';
-        return LINE_OK;
-    }
-    if (ch == '\n' && count > 0 && count <= MAX_LINE + 1 &&
-        line[count - 1] == '\r')
-    {
-        count--;
-    }
-    if (count > MAX_LINE)
-    {
-        return LINE_TOO_LONG;
-    }
-
-    line[count] = '\0';
-    return invalid ? LINE_INVALID : LINE_OK;
-}
-
-int read_number(const char **text, int *number)
-{
-    char digits[MAX_LINE + 1];
-    int length = 0;
-    long value;
-
-    if (**text < '0' || **text > '9' ||
-        sscanf(*text, "%255[0-9]%n", digits, &length) != 1)
-    {
-        return 0;
-    }
-
-    errno = 0;
-    value = strtol(digits, NULL, 10);
-    if (errno == ERANGE || value > MAX_VALUE)
-    {
-        return 0;
-    }
-
-    *number = (int)value;
-    *text += length;
-    return 1;
-}
-
-const char *parse_event(const char *line, Event *event)
-{
-    const char *text = line + strspn(line, SPACE);
-    size_t spaces;
-
-    if (!read_number(&text, &event->h) || event->h > 23 || *text != ':')
-    {
-        return "неверные часы или пропущено двоеточие";
-    }
-    text++;
-    if (!read_number(&text, &event->m) || event->m > 59)
-    {
-        return "неверные минуты";
-    }
-
-    spaces = strspn(text, " \t");
-    text += spaces;
-    if (spaces == 0 || !read_number(&text, &event->node))
-    {
-        return "неверный номер узла";
-    }
-    spaces = strspn(text, " \t");
-    text += spaces;
-    if (spaces == 0 || !read_number(&text, &event->messages))
-    {
-        return "неверное количество сообщений";
-    }
-    spaces = strspn(text, " \t");
-    text += spaces;
-    if (spaces == 0 || !read_number(&text, &event->errors))
-    {
-        return "неверное количество ошибок";
-    }
-    if (text[strspn(text, SPACE)] != '\0')
-    {
-        return "лишние данные после последнего поля";
-    }
-
-    return NULL;
-}
-
+// Индекс свободной ячейки равен числу добавленных событий.
 int add_event(Event *buffer, int *count, const Event *event)
 {
     if (*count >= MAX_EVENTS)
@@ -347,6 +278,7 @@ int add_event(Event *buffer, int *count, const Event *event)
     return 1;
 }
 
+// Уменьшение времени означает переход через полночь.
 int minutes_between(const Event *first, const Event *next)
 {
     int start = first->h * 60 + first->m;
@@ -360,11 +292,13 @@ int minutes_between(const Event *first, const Event *next)
     return end - start;
 }
 
+// Проверяем оба порога до удаления повторов.
 int should_archive(int count, long minutes)
 {
     return count >= ARCHIVE_COUNT && minutes >= ARCHIVE_MINUTES;
 }
 
+// В начале буфера храним первые вхождения. Время в ключ не входит.
 int remove_duplicates(Event *buffer, int count)
 {
     int unique = 0;
@@ -393,6 +327,7 @@ int remove_duplicates(Event *buffer, int count)
     return unique;
 }
 
+// Один формат нужен и для архива, и для вывода остатка на экран.
 int print_event(FILE *file, const Event *event)
 {
     int result = fprintf(file, "%02d:%02d %d %d %d\n", event->h, event->m,
@@ -400,6 +335,7 @@ int print_event(FILE *file, const Event *event)
     return result < 0 ? EOF : 0;
 }
 
+// Если архив не заканчивается переводом строки, отделяем новую порцию.
 int write_archive(const char *path, const Event *buffer, int count)
 {
     FILE *file = fopen(path, "a+b");
@@ -417,9 +353,9 @@ int write_archive(const char *path, const Event *buffer, int count)
     }
     else if (size > 0)
     {
-        int last;
+        char last;
 
-        if (fseek(file, -1, SEEK_END) != 0 || (last = fgetc(file)) == EOF ||
+        if (fseek(file, -1, SEEK_END) != 0 || fscanf(file, "%c", &last) != 1 ||
             fseek(file, 0, SEEK_END) != 0 ||
             (last != '\n' && fputc('\n', file) == EOF))
         {
